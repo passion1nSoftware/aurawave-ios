@@ -113,9 +113,9 @@ struct ContentView: View {
                                         .font(.caption.bold())
                                         .foregroundColor(.white)
                                         .lineLimit(1)
-                                    Text(audio.nowPlayingSubtitle)
+                                    Text(audio.isBufferingOnline ? "Buffering stream..." : audio.nowPlayingSubtitle)
                                         .font(.caption2)
-                                        .foregroundColor(.white.opacity(0.65))
+                                        .foregroundColor(audio.isBufferingOnline ? .cyan : .white.opacity(0.65))
                                         .lineLimit(1)
                                 }
                                 Spacer()
@@ -125,12 +125,20 @@ struct ContentView: View {
                         Button {
                             audio.togglePlayPause()
                         } label: {
-                            Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.subheadline)
-                                .foregroundColor(.white)
-                                .frame(width: 36, height: 36)
-                                .background(Color.white.opacity(0.12))
-                                .clipShape(Circle())
+                            Group {
+                                if audio.isBufferingOnline {
+                                    ProgressView()
+                                        .tint(.white)
+                                        .scaleEffect(0.8)
+                                } else {
+                                    Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
+                                        .font(.subheadline)
+                                        .foregroundColor(.white)
+                                }
+                            }
+                            .frame(width: 36, height: 36)
+                            .background(Color.white.opacity(0.12))
+                            .clipShape(Circle())
                         }
 
                         Button {
@@ -269,9 +277,9 @@ struct NowPlayingSheetView: View {
                         Text(audio.nowPlayingTitle)
                             .font(.title3.bold())
                             .multilineTextAlignment(.center)
-                        Text(audio.nowPlayingSubtitle)
+                        Text(audio.isBufferingOnline ? "Buffering stream..." : audio.nowPlayingSubtitle)
                             .font(.subheadline)
-                            .foregroundColor(.white.opacity(0.68))
+                            .foregroundColor(audio.isBufferingOnline ? .cyan : .white.opacity(0.68))
                     }
 
                     if audio.duration > 0 {
@@ -303,12 +311,20 @@ struct NowPlayingSheetView: View {
                                 .clipShape(Circle())
                         }
                         Button { audio.togglePlayPause() } label: {
-                            Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.title)
-                                .foregroundColor(.black)
-                                .frame(width: 68, height: 68)
-                                .background(Color.white)
-                                .clipShape(Circle())
+                            Group {
+                                if audio.isBufferingOnline {
+                                    ProgressView()
+                                        .tint(.black)
+                                        .scaleEffect(1.1)
+                                } else {
+                                    Image(systemName: audio.isPlaying ? "pause.fill" : "play.fill")
+                                        .font(.title)
+                                        .foregroundColor(.black)
+                                }
+                            }
+                            .frame(width: 68, height: 68)
+                            .background(Color.white)
+                            .clipShape(Circle())
                         }
                         Button { audio.stepTrack(1) } label: {
                             Image(systemName: "forward.end.fill")

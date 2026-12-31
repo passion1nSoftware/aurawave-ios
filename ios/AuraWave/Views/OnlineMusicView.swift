@@ -123,21 +123,29 @@ struct OnlineMusicView: View {
                 } else {
                     ForEach(audio.onlineTracks) { track in
                         let isCur = audio.isPlaying && audio.activeMusicId == track.id
+                        let isTrackBuffering = isCur && audio.isBufferingOnline
                         let isDownloading = audio.downloadingTrackIds.contains(track.id)
                         HStack(spacing: 12) {
                             Button {
                                 audio.playOnlineTrack(track)
                             } label: {
                                 HStack(spacing: 12) {
-                                    AsyncImage(url: URL(string: track.artworkURL ?? "")) { phase in
-                                        if let img = phase.image {
-                                            img.resizable().scaledToFill()
-                                        } else {
-                                            ZStack {
-                                                Color.white.opacity(0.08)
-                                                Image(systemName: "music.note")
-                                                    .foregroundColor(.cyan)
+                                    ZStack {
+                                        AsyncImage(url: URL(string: track.artworkURL ?? "")) { phase in
+                                            if let img = phase.image {
+                                                img.resizable().scaledToFill()
+                                            } else {
+                                                ZStack {
+                                                    Color.white.opacity(0.08)
+                                                    Image(systemName: "music.note")
+                                                        .foregroundColor(.cyan)
+                                                }
                                             }
+                                        }
+                                        if isTrackBuffering {
+                                            Color.black.opacity(0.55)
+                                            ProgressView()
+                                                .tint(.cyan)
                                         }
                                     }
                                     .frame(width: 48, height: 48)
@@ -148,7 +156,7 @@ struct OnlineMusicView: View {
                                             .font(.subheadline.bold())
                                             .foregroundColor(.white)
                                             .lineLimit(1)
-                                        Text("\(track.artist) · \(track.durationLabel)")
+                                        Text(isTrackBuffering ? "Buffering..." : "\(track.artist) · \(track.durationLabel)")
                                             .font(.caption)
                                             .foregroundColor(isCur ? .cyan : .white.opacity(0.65))
                                             .lineLimit(1)

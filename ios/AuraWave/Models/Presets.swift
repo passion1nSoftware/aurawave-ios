@@ -124,6 +124,7 @@ struct OnlineTrack: Identifiable, Codable, Equatable {
     let artist: String
     let durationLabel: String
     let streamURL: String
+    let fallbackURL: String?
     let artworkURL: String?
 }
 
