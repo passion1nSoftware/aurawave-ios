@@ -53,60 +53,32 @@ struct ContentView: View {
             OLEDBackdrop(primary: activeBand.primaryColor, secondary: activeBand.secondaryColor)
 
             VStack(spacing: 0) {
-                // Top Glass Header
-                HStack {
-                    HStack(spacing: 10) {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .fill(LinearGradient(colors: [.white, activeBand.primaryColor, activeBand.secondaryColor], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            .frame(width: 32, height: 32)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(selectedTab.rawValue)
-                                .font(.title2.bold())
-                                .foregroundColor(.white)
-                            Text(selectedTab.subtitle)
-                                .font(.caption2)
-                                .foregroundColor(.white.opacity(0.65))
-                        }
-                    }
+                // Concept 1 Clean Apple Music Header
+                HStack(alignment: .center) {
+                    Text(selectedTab.rawValue)
+                        .font(.system(size: 32, weight: .bold))
+                        .foregroundColor(.white)
                     Spacer()
-
-                    HStack(spacing: 8) {
-                        Button {
-                            selectedTab = .safety
-                        } label: {
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(audio.limiterEnabled ? Color.green : Color.orange)
-                                    .frame(width: 7, height: 7)
-                                Text(audio.limiterEnabled ? "Safe" : "Open")
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(Color.white.opacity(0.10))
-                            .clipShape(Capsule())
+                    Button {
+                        showTimerSheet = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "clock")
+                                .font(.caption)
+                            Text(audio.timerRemainingSeconds > 0 ? formatClock(audio.timerRemainingSeconds) : "Timer")
+                                .font(.caption.weight(.semibold).monospacedDigit())
                         }
-
-                        Button {
-                            showTimerSheet = true
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "timer")
-                                    .font(.caption)
-                                Text(audio.timerRemainingSeconds > 0 ? formatClock(audio.timerRemainingSeconds) : "Timer")
-                                    .font(.caption.weight(.semibold).monospacedDigit())
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 7)
-                            .background(Color.white.opacity(0.10))
-                            .clipShape(Capsule())
-                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.white.opacity(0.10))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                        .clipShape(Capsule())
                     }
-                    .foregroundColor(.white)
+                    .foregroundColor(.white.opacity(0.9))
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-                .padding(.bottom, 10)
+                .padding(.horizontal, 18)
+                .padding(.top, 10)
+                .padding(.bottom, 12)
 
                 // Active Tab View
                 Group {

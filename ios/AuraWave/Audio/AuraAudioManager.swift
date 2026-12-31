@@ -4,12 +4,14 @@ import CoreMedia
 import Foundation
 import MediaPlayer
 import SwiftUI
+import UIKit
 import os.lock
 
 /// Real-time lock-protected synthesis parameters read on the CoreAudio render thread.
 private final class SynthRenderState: @unchecked Sendable {
     var lock = os_unfair_lock_s()
 
+    var enginePlaying: Bool = false
     var waveActive: Bool = false
     var carrierHz: Double = 200.0
     var beatHz: Double = 10.0
@@ -125,7 +127,8 @@ final class AuraAudioManager: NSObject, ObservableObject {
     private var streamPlayer: AVPlayer? = nil
     private var streamTimeObserver: Any? = nil
     private var streamEndObserver: NSObjectProtocol? = nil
-    private var activeStreamTrackId: String? = nil
+    private var activeStreamTrack: OnlineTrack? = nil
+    private var onlineSearchCache: [String: [OnlineTrack]] = [:]
     private var trackPositions: [String: Double] = [:] // seconds
     private var progressTimer: Timer? = nil
     private var sleepTimer: Timer? = nil
@@ -146,6 +149,7 @@ final class AuraAudioManager: NSObject, ObservableObject {
         setupAudioEngine()
         setupRemoteCommands()
         observeAudioNotifications()
+        Task { await self.searchOnlineCatalog(query: "Mozart Sonata K448", silent: true) }
     }
 
     // MARK: - Persistence
@@ -238,6 +242,7 @@ final class AuraAudioManager: NSObject, ObservableObject {
             }
 
             os_unfair_lock_lock(&state.lock)
+            let isEngOn = state.enginePlaying
             let waveOn = state.waveActive
             let carrier = state.carrierHz
             let beat = state.beatHz
@@ -250,6 +255,14 @@ final class AuraAudioManager: NSObject, ObservableObject {
             let useLimiter = state.limiterEnabled
             let sleepMult = state.sleepFadeMultiplier
             os_unfair_lock_unlock(&state.lock)
+
+            if !isEngOn {
+                for i in 0..<Int(frameCount) {
+                    outL[i] = 0
+                    outR[i] = 0
+                }
+                return noErr
+            }
 
             let half = isIso ? 0.0 : beat * 0.5
             let fL = max(40.0, carrier - half)
@@ -382,6 +395,9 @@ final class AuraAudioManager: NSObject, ObservableObject {
 
     private func ensureEngineRunning() {
         configureAudioSession()
+        os_unfair_lock_lock(&renderState.lock)
+        renderState.enginePlaying = true
+        os_unfair_lock_unlock(&renderState.lock)
         if !engine.isRunning {
             try? engine.start()
         }
@@ -389,9 +405,12 @@ final class AuraAudioManager: NSObject, ObservableObject {
 
     private func pauseEngineIfIdle() {
         os_unfair_lock_lock(&renderState.lock)
-        let active = renderState.waveActive || (renderState.ambientType != .none)
+        let active = renderState.waveActive || (renderState.enginePlaying && renderState.ambientType != .none)
         os_unfair_lock_unlock(&renderState.lock)
         if !active && !scorePlayer.isPlaying {
+            os_unfair_lock_lock(&renderState.lock)
+            renderState.enginePlaying = false
+            os_unfair_lock_unlock(&renderState.lock)
             if engine.isRunning {
                 engine.pause()
             }
@@ -506,6 +525,21 @@ final class AuraAudioManager: NSObject, ObservableObject {
     func playOnlineTrack(_ track: OnlineTrack) {
         stopScoreOnly()
         stopFilePlayerOnly()
+
+        // Fast resume in place if this exact stream is already loaded & paused
+        if activeStreamTrack?.id == track.id, let existing = streamPlayer {
+            sessionKind = .online
+            activePresetId = nil
+            activeMusicId = track.id
+            isPlaying = true
+            configureAudioSession()
+            refreshMusicWaveLayer()
+            existing.volume = Float(musicLevel * safetyCap)
+            existing.play()
+            updateLockScreenInfo()
+            return
+        }
+
         stopStreamPlayerOnly()
 
         guard let url = URL(string: track.streamURL) else {
@@ -516,7 +550,7 @@ final class AuraAudioManager: NSObject, ObservableObject {
         sessionKind = .online
         activePresetId = nil
         activeMusicId = track.id
-        activeStreamTrackId = track.id
+        activeStreamTrack = track
         isPlaying = true
         configureAudioSession()
 
@@ -530,18 +564,21 @@ final class AuraAudioManager: NSObject, ObservableObject {
         }
 
         let item = AVPlayerItem(url: url)
+        item.preferredForwardBufferDuration = 1.5
         let player = AVPlayer(playerItem: item)
+        player.automaticallyWaitsToMinimizeStalling = false
         player.volume = Float(musicLevel * safetyCap)
         self.streamPlayer = player
 
-        if let saved = trackPositions[track.id], saved > 0.5 {
-            player.seek(to: CMTime(seconds: saved, preferredTimescale: 600))
+        let savedPos = trackPositions[track.id] ?? 0
+        if savedPos > 1.0 {
+            player.seek(to: CMTime(seconds: savedPos, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         }
 
         let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
         streamTimeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] cmTime in
             Task { @MainActor in
-                guard let self = self, self.activeStreamTrackId == track.id else { return }
+                guard let self = self, self.activeStreamTrack?.id == track.id else { return }
                 let sec = CMTimeGetSeconds(cmTime)
                 if sec.isFinite {
                     self.currentTime = sec
@@ -564,7 +601,7 @@ final class AuraAudioManager: NSObject, ObservableObject {
             queue: .main
         ) { [weak self] _ in
             Task { @MainActor in
-                guard let self = self, self.activeStreamTrackId == track.id else { return }
+                guard let self = self, self.activeStreamTrack?.id == track.id else { return }
                 if self.loopEnabled {
                     player.seek(to: .zero)
                     player.play()
@@ -581,7 +618,7 @@ final class AuraAudioManager: NSObject, ObservableObject {
         nowPlayingSubtitle = layerWaveWithMusic ? "\(track.artist) + \(Int(layerBeatHz)) Hz" : track.artist
         nowPlayingBadge = layerWaveWithMusic ? "\(Int(layerBeatHz)) Hz" : "Ad-Free"
         duration = 0
-        currentTime = trackPositions[track.id] ?? 0
+        currentTime = savedPos
         updateLockScreenInfo()
     }
 
@@ -605,14 +642,20 @@ final class AuraAudioManager: NSObject, ObservableObject {
         if sessionKind == .preset, let pid = activePresetId, let p = allPresets().first(where: { $0.id == pid }) {
             playPreset(p)
         } else if sessionKind == .music, let mid = activeMusicId {
-            if let b = AuraCatalog.builtInTracks.first(where: { $0.id == mid }) {
+            if let player = filePlayer, activeFileTrackId == mid {
+                configureAudioSession()
+                isPlaying = true
+                refreshMusicWaveLayer()
+                player.play()
+                startProgressTimer()
+                updateLockScreenInfo()
+            } else if let b = AuraCatalog.builtInTracks.first(where: { $0.id == mid }) {
                 playBuiltInTrack(b)
             } else if let imp = importedTracks.first(where: { $0.id == mid }) {
                 playImportedTrack(imp)
             }
-        } else if sessionKind == .online, let mid = activeMusicId,
-                  let online = onlineTracks.first(where: { $0.id == mid }) {
-            playOnlineTrack(online)
+        } else if sessionKind == .online, let tr = activeStreamTrack {
+            playOnlineTrack(tr)
         } else {
             playStudioWave()
         }
@@ -620,22 +663,40 @@ final class AuraAudioManager: NSObject, ObservableObject {
 
     func pauseAll() {
         isPlaying = false
-        setWaveRunning(false)
+        os_unfair_lock_lock(&renderState.lock)
+        renderState.waveActive = false
+        renderState.enginePlaying = false
+        os_unfair_lock_unlock(&renderState.lock)
+
         stopScoreOnly()
-        stopFilePlayerOnly()
-        stopStreamPlayerOnly()
-        pauseEngineIfIdle()
+        pauseFilePlayerInPlace()
+        pauseStreamPlayerInPlace()
+        if engine.isRunning {
+            engine.pause()
+        }
         updateLockScreenInfo()
     }
 
     func stopCompletely() {
-        pauseAll()
+        isPlaying = false
+        os_unfair_lock_lock(&renderState.lock)
+        renderState.waveActive = false
+        renderState.enginePlaying = false
+        os_unfair_lock_unlock(&renderState.lock)
+
+        stopScoreOnly()
+        stopFilePlayerOnly()
+        stopStreamPlayerOnly()
+        if engine.isRunning {
+            engine.pause()
+        }
         ambientType = .none
         clearSleepTimer()
         sessionKind = nil
         activePresetId = nil
         activeMusicId = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        MPNowPlayingInfoCenter.default().playbackState = .stopped
     }
 
     func stepTrack(_ dir: Int) {
@@ -846,7 +907,7 @@ final class AuraAudioManager: NSObject, ObservableObject {
     }
 
     func seekFileTrack(to seconds: Double) {
-        if let sPlayer = streamPlayer, let sid = activeStreamTrackId {
+        if let sPlayer = streamPlayer, let sid = activeStreamTrack?.id {
             let target = max(0, seconds)
             sPlayer.seek(to: CMTime(seconds: target, preferredTimescale: 600))
             currentTime = target
@@ -871,6 +932,17 @@ final class AuraAudioManager: NSObject, ObservableObject {
         streamPlayer?.volume = Float(musicLevel * safetyCap)
     }
 
+    private func pauseStreamPlayerInPlace() {
+        if let player = streamPlayer, let sid = activeStreamTrack?.id {
+            let cur = CMTimeGetSeconds(player.currentTime())
+            if cur.isFinite && cur > 0 {
+                trackPositions[sid] = cur
+                savePositions()
+            }
+            player.pause()
+        }
+    }
+
     private func stopStreamPlayerOnly() {
         if let obs = streamTimeObserver, let player = streamPlayer {
             player.removeTimeObserver(obs)
@@ -880,16 +952,19 @@ final class AuraAudioManager: NSObject, ObservableObject {
             NotificationCenter.default.removeObserver(endObs)
         }
         streamEndObserver = nil
-        if let player = streamPlayer, let sid = activeStreamTrackId {
-            let cur = CMTimeGetSeconds(player.currentTime())
-            if cur.isFinite && cur > 0 {
-                trackPositions[sid] = cur
-                savePositions()
-            }
+        pauseStreamPlayerInPlace()
+        streamPlayer = nil
+        activeStreamTrack = nil
+    }
+
+    private func pauseFilePlayerInPlace() {
+        progressTimer?.invalidate()
+        progressTimer = nil
+        if let player = filePlayer, let tid = activeFileTrackId {
+            trackPositions[tid] = player.currentTime
+            savePositions()
             player.pause()
         }
-        streamPlayer = nil
-        activeStreamTrackId = nil
     }
 
     private func stopFilePlayerOnly() {
@@ -919,11 +994,19 @@ final class AuraAudioManager: NSObject, ObservableObject {
         }
     }
 
-    // MARK: - Ad-Free Internet Archive Catalog Search & Offline Download
-    func searchOnlineCatalog(query: String) async {
+    // MARK: - Fast Parallel Internet Archive Search & Offline Download
+    func searchOnlineCatalog(query: String, silent: Bool = false) async {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
-        isSearchingOnline = true
+        let cacheKey = q.lowercased()
+        if let cached = onlineSearchCache[cacheKey], !cached.isEmpty {
+            self.onlineTracks = cached
+            self.onlineError = nil
+            self.isSearchingOnline = false
+            return
+        }
+
+        if !silent { isSearchingOnline = true }
         onlineError = nil
 
         let lucene = "mediatype:(audio) AND (\(q)) AND format:(MP3)"
@@ -933,7 +1016,7 @@ final class AuraAudioManager: NSObject, ObservableObject {
             URLQueryItem(name: "fl[]", value: "identifier"),
             URLQueryItem(name: "fl[]", value: "title"),
             URLQueryItem(name: "fl[]", value: "creator"),
-            URLQueryItem(name: "rows", value: "8"),
+            URLQueryItem(name: "rows", value: "5"),
             URLQueryItem(name: "page", value: "1"),
             URLQueryItem(name: "output", value: "json")
         ]
@@ -943,32 +1026,53 @@ final class AuraAudioManager: NSObject, ObservableObject {
         }
 
         do {
-            let (data, _) = try await URLSession.shared.data(from: searchURL)
+            var req = URLRequest(url: searchURL, timeoutInterval: 6.0)
+            req.cachePolicy = .returnCacheDataElseLoad
+            let (data, _) = try await URLSession.shared.data(for: req)
             let decoded = try JSONDecoder().decode(IASearchResponse.self, from: data)
-            let docs = Array(decoded.response.docs.prefix(6))
+            let docs = Array(decoded.response.docs.prefix(4))
 
             var results: [OnlineTrack] = []
-            for doc in docs {
-                let tracks = await fetchItemTracks(identifier: doc.identifier,
-                                                   fallbackTitle: doc.title?.firstString ?? doc.identifier,
-                                                   fallbackCreator: doc.creator?.firstString ?? "Open Audio Archive")
-                results.append(contentsOf: tracks)
-                if results.count >= 16 { break }
+            await withTaskGroup(of: [OnlineTrack].self) { group in
+                for doc in docs {
+                    group.addTask {
+                        await self.fetchItemTracks(
+                            identifier: doc.identifier,
+                            fallbackTitle: doc.title?.firstString ?? doc.identifier,
+                            fallbackCreator: doc.creator?.firstString ?? "Open Audio Archive"
+                        )
+                    }
+                }
+                for await batch in group {
+                    if !batch.isEmpty {
+                        results.append(contentsOf: batch)
+                        self.onlineTracks = Array(results.prefix(14))
+                        self.isSearchingOnline = false
+                    }
+                }
             }
-            self.onlineTracks = results
-            if results.isEmpty {
+            if !results.isEmpty {
+                let capped = Array(results.prefix(14))
+                self.onlineTracks = capped
+                self.onlineSearchCache[cacheKey] = capped
+            } else if !silent {
+                self.onlineTracks = []
                 self.onlineError = "No open MP3 tracks found for \"\(q)\". Try classical, piano, lofi, or ambient."
             }
         } catch {
-            self.onlineError = "Could not reach open audio archive. Check your internet connection."
+            if !silent {
+                self.onlineError = "Could not reach open audio archive. Check your internet connection."
+            }
         }
         isSearchingOnline = false
     }
 
-    private func fetchItemTracks(identifier: String, fallbackTitle: String, fallbackCreator: String) async -> [OnlineTrack] {
+    private nonisolated func fetchItemTracks(identifier: String, fallbackTitle: String, fallbackCreator: String) async -> [OnlineTrack] {
         guard let metaURL = URL(string: "https://archive.org/metadata/\(identifier)") else { return [] }
         do {
-            let (data, _) = try await URLSession.shared.data(from: metaURL)
+            var req = URLRequest(url: metaURL, timeoutInterval: 5.0)
+            req.cachePolicy = .returnCacheDataElseLoad
+            let (data, _) = try await URLSession.shared.data(for: req)
             let meta = try JSONDecoder().decode(IAMetadataResponse.self, from: data)
             let mp3s = (meta.files ?? []).filter { f in
                 let name = f.name.lowercased()
@@ -978,7 +1082,7 @@ final class AuraAudioManager: NSObject, ObservableObject {
 
             let art = "https://archive.org/services/img/\(identifier)"
             var picked: [OnlineTrack] = []
-            for file in mp3s.prefix(3) {
+            for file in mp3s.prefix(4) {
                 guard let encodedName = file.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { continue }
                 let cleanTitle = (file.title?.isEmpty == false ? file.title! : nil)
                     ?? file.name.replacingOccurrences(of: ".mp3", with: "", options: .caseInsensitive)
@@ -1004,7 +1108,7 @@ final class AuraAudioManager: NSObject, ObservableObject {
         }
     }
 
-    private func formatLengthString(_ raw: String?) -> String {
+    private nonisolated func formatLengthString(_ raw: String?) -> String {
         guard let raw = raw else { return "Stream" }
         if raw.contains(":") { return raw }
         if let sec = Double(raw), sec.isFinite, sec > 0 {
@@ -1094,7 +1198,15 @@ final class AuraAudioManager: NSObject, ObservableObject {
 
     // MARK: - Lock Screen & Control Center Integration
     private func setupRemoteCommands() {
+        UIApplication.shared.beginReceivingRemoteControlEvents()
         let rc = MPRemoteCommandCenter.shared()
+        rc.playCommand.isEnabled = true
+        rc.pauseCommand.isEnabled = true
+        rc.togglePlayPauseCommand.isEnabled = true
+        rc.nextTrackCommand.isEnabled = true
+        rc.previousTrackCommand.isEnabled = true
+        rc.changePlaybackPositionCommand.isEnabled = true
+
         rc.playCommand.addTarget { [weak self] _ in
             Task { @MainActor in
                 guard let self = self else { return }
@@ -1147,7 +1259,9 @@ final class AuraAudioManager: NSObject, ObservableObject {
             info[MPMediaItemPropertyPlaybackDuration] = duration
             info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = currentTime
         }
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        let center = MPNowPlayingInfoCenter.default()
+        center.nowPlayingInfo = info
+        center.playbackState = isPlaying ? .playing : .paused
     }
 
     private func observeAudioNotifications() {

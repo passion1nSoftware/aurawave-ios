@@ -82,50 +82,58 @@ struct DiscoverView: View {
                 }
 
                 // Concept 1 Airy Hero Card
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Mozart K.448 + 40 Hz")
-                        .font(.title2.bold())
-                        .foregroundColor(.white)
-
-                    Text("Focus & Memory")
-                        .font(.subheadline)
-                        .foregroundColor(.white.opacity(0.70))
-
-                    Button {
-                        if let hero = AuraCatalog.presets.first {
-                            audio.playPreset(hero)
-                        }
-                    } label: {
-                        Label("Play", systemImage: "play.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(.black)
-                            .padding(.horizontal, 22)
-                            .padding(.vertical, 11)
-                            .background(Color.white)
-                            .clipShape(Capsule())
-                    }
-                    .padding(.top, 10)
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
+                ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .fill(
-                            LinearGradient(
-                                colors: [
-                                    Color.yellow.opacity(0.20),
-                                    Color.cyan.opacity(0.14),
-                                    Color(red: 0.08, green: 0.09, blue: 0.14).opacity(0.92)
-                                ],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
+                        .fill(Color(red: 0.08, green: 0.09, blue: 0.12))
+                        .overlay(
+                            RadialGradient(
+                                colors: [Color.orange.opacity(0.26), Color.clear],
+                                center: UnitPoint(x: 0.25, y: 0.65),
+                                startRadius: 10,
+                                endRadius: 180
                             )
+                            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                         )
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .stroke(Color.white.opacity(0.16), lineWidth: 1)
-                )
+                        .overlay(
+                            RadialGradient(
+                                colors: [Color.cyan.opacity(0.24), Color.clear],
+                                center: UnitPoint(x: 0.78, y: 0.55),
+                                startRadius: 10,
+                                endRadius: 180
+                            )
+                            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                .stroke(Color.white.opacity(0.15), lineWidth: 1)
+                        )
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Mozart K.448 + 40 Hz")
+                            .font(.title2.bold())
+                            .foregroundColor(.white)
+
+                        Text("Focus & Memory")
+                            .font(.subheadline)
+                            .foregroundColor(.white.opacity(0.68))
+
+                        Button {
+                            if let hero = AuraCatalog.presets.first {
+                                audio.playPreset(hero)
+                            }
+                        } label: {
+                            Label("Play", systemImage: "play.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(.black)
+                                .padding(.horizontal, 22)
+                                .padding(.vertical, 10)
+                                .background(Color.white)
+                                .clipShape(Capsule())
+                        }
+                        .padding(.top, 12)
+                    }
+                    .padding(24)
+                }
 
                 // Concept 3 Clean Rounded Pill Buttons
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -179,23 +187,45 @@ struct DiscoverView: View {
                                         Image(systemName: card.icon)
                                             .font(.title3)
                                             .foregroundColor(card.tint)
-                                            .frame(width: 44, height: 44)
+                                            .frame(width: 46, height: 46)
                                             .background(card.tint.opacity(0.16))
-                                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                                    .stroke(card.tint.opacity(0.32), lineWidth: 1)
+                                            )
+                                            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
 
                                         Spacer()
 
                                         Text(card.title)
                                             .font(.subheadline.bold())
                                             .foregroundColor(.white)
-                                        Text(playingThis ? "● Playing" : card.sub)
-                                            .font(.caption2)
-                                            .foregroundColor(playingThis ? .cyan : .white.opacity(0.65))
-                                            .padding(.top, 2)
+                                        if playingThis {
+                                            Text("● Playing")
+                                                .font(.caption2)
+                                                .foregroundColor(.cyan)
+                                                .padding(.top, 2)
+                                        }
                                     }
                                     .padding(16)
-                                    .frame(width: 152, height: 160, alignment: .topLeading)
-                                    .glassCard(isActive: playingThis, accent: card.tint)
+                                    .frame(width: 152, height: 156, alignment: .topLeading)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                            .fill(Color(red: 0.08, green: 0.09, blue: 0.12))
+                                            .overlay(
+                                                RadialGradient(
+                                                    colors: [card.tint.opacity(0.24), Color.clear],
+                                                    center: UnitPoint(x: 0.45, y: 0.55),
+                                                    startRadius: 8,
+                                                    endRadius: 115
+                                                )
+                                                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                                            )
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 22, style: .continuous)
+                                            .stroke(playingThis ? card.tint.opacity(0.8) : Color.white.opacity(0.14), lineWidth: playingThis ? 1.5 : 1)
+                                    )
                                 }
                                 .buttonStyle(.plain)
                             }
