@@ -117,14 +117,24 @@ struct ImportedTrack: Identifiable, Codable, Equatable {
     }
 }
 
-struct OnlineBookmark: Identifiable, Codable, Equatable {
+struct OnlineTrack: Identifiable, Codable, Equatable {
     let id: String
+    let identifier: String
     let title: String
-    let urlString: String
-    let addedAt: Double
+    let artist: String
+    let durationLabel: String
+    let streamURL: String
+    let artworkURL: String?
 }
 
 enum AuraCatalog {
+    static let onlineQuickTags: [(label: String, query: String)] = [
+        ("Mozart K.448", "Mozart Sonata K448"),
+        ("Classical Piano", "classical piano solo"),
+        ("Lo-Fi Study", "lofi chill study beats"),
+        ("Ambient Focus", "ambient electronic focus"),
+        ("Rain & Nature", "rain nature soundscape")
+    ]
     static let categories: [(id: String, label: String)] = [
         ("all", "All"),
         ("focus", "Focus"),

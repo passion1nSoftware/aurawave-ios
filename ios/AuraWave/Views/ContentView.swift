@@ -32,7 +32,7 @@ enum AuraTab: String, CaseIterable {
         case .discover: return "AuraWave · Spatial & Mozart Studio"
         case .studio: return "Custom Frequency & Soundscape Mixer"
         case .library: return "Mozart K.448 & Your Offline Tracks"
-        case .online: return "Stream Online Music + Binaural Layer"
+        case .online: return "Ad-Free Focus, Classical & Lo-Fi Stream"
         case .safety: return "iPhone Audio Care & Brainwave Science"
         }
     }
